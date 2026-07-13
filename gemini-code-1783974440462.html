@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>P2P GitHub Chat</title>
+
+<script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+
+<style>
+  :root {
+    --bg: #141311; --panel: #1c1b18; --border: #2e2c27;
+    --text: #ece7dc; --muted: #8a8579; --accent: #ff2f4e;
+    --accent-dim: #7a1626; --mono: 'Consolas', monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    background: radial-gradient(circle at 15% 10%, rgba(255,47,78,0.06), transparent 40%), var(--bg);
+    color: var(--text); font-family: sans-serif;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px;
+  }
+  .wrap { width: 100%; max-width: 480px; }
+  .panel {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 24px; box-shadow: 0 8px 30px rgba(0,0,0,0.5); margin-bottom: 20px;
+  }
+  h2 { margin-top: 0; font-size: 18px; color: var(--accent); }
+  p { font-size: 13px; color: var(--muted); line-height: 1.5; margin-bottom: 15px; }
+  
+  input[type="text"] {
+    width: 100%; background: rgba(0,0,0,0.2); border: 1px solid var(--border);
+    padding: 12px; color: var(--text); border-radius: 6px; outline: none; margin-bottom: 12px;
+    font-family: var(--mono);
+  }
+  input[type="text"]:focus { border-color: var(--accent-dim); }
+  
+  button {
+    width: 100%; background: var(--accent); color: #fff; border: none;
+    padding: 12px; border-radius: 6px; font-weight: 600; cursor: pointer; margin-bottom: 10px;
+  }
+  button:hover { background: #e02440; }
+  
+  .hidden { display: none !important; }
+  .status { font-family: var(--mono); font-size: 12px; color: var(--muted); text-align: center; }
+  
+  /* Chat Layout */
+  .chat-box {
+    display: flex; flex-direction: column; height: 350px;
+    border: 1px solid var(--border); background: rgba(0,0,0,0.15);
+    border-radius: 8px; padding: 12px; overflow-y: auto; margin-bottom: 12px;
+  }
+  .message { margin-bottom: 12px; max-width: 85%; }
+  .message-header { font-family: var(--mono); font-size: 11px; margin-bottom: 2px; }
+  .message-text { background: var(--border); padding: 8px 12px; border-radius: 8px; font-size: 14px; word-wrap: break-word; }
+  .message.self { align-self: flex-end; }
+  .message.self .message-header { color: var(--muted); text-align: right; }
+  .message.self .message-text { background: var(--accent-dim); }
+  .message.peer .message-header { color: var(--accent); }
+  
+  .code-display {
+    background: #000; border: 1px dashed var(--accent); padding: 10px;
+    text-align: center; font-family: var(--mono); font-size: 16px; letter-spacing: 2px;
+    margin-bottom: 15px; border-radius: 6px;
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  
+  <div class="panel" id="setup-panel">
+    <h2>Direct Connection</h2>
+    <p>Share your ID with a friend, or enter their ID to connect.</p>
+    
+    <div class="code-display" id="my-id-display">Generating ID...</div>
+    
+    <div style="display:flex; gap:10px;">
+      <input type="text" id="connect-id" placeholder="Enter friend's ID..." style="margin:0;">
+      <button id="btn-connect" style="flex:initial; padding:0 20px; margin:0;">Connect</button>
+    </div>
+    
+    <div class="status" id="status-text" style="margin-top:15px;">Connecting to PeerJS network...</div>
+  </div>
+
+  <div class="panel hidden" id="chat-panel">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+      <h2 style="margin:0;">Encrypted Chat</h2>
+      <span class="status" style="color:green;">● Connected</span>
+    </div>
+    
+    <div class="chat-box" id="chat-box"></div>
+    
+    <form style="display:flex; gap:8px;" id="chat-form">
+      <input type="text" id="msg-input" placeholder="Type a message..." style="margin:0;" autocomplete="off">
+      <button type="submit" style="flex:initial; padding:0 20px; margin:0;">Send</button>
+    </form>
+  </div>
+</div>
+
+<script>
+  // DOM Elements
+  const setupPanel = document.getElementById('setup-panel');
+  const chatPanel = document.getElementById('chat-panel');
+  const myIdDisplay = document.getElementById('my-id-display');
+  const connectInput = document.getElementById('connect-id');
+  const btnConnect = document.getElementById('btn-connect');
+  const statusText = document.getElementById('status-text');
+  const chatBox = document.getElementById('chat-box');
+  const chatForm = document.getElementById('chat-form');
+  const msgInput = document.getElementById('msg-input');
+
+  let peer;
+  let conn; // The active connection
+
+  // 1. Initialize PeerJS (Connects to their free public signaling server)
+  function initPeer() {
+    // Generate a random 5-character ID for ease of use
+    const randomId = Math.random().toString(36).substring(2, 7).toUpperCase();
+    
+    peer = new Peer(randomId);
+
+    peer.on('open', (id) => {
+      myIdDisplay.innerText = id;
+      statusText.innerText = "Ready. Waiting for connection...";
+    });
+
+    peer.on('error', (err) => {
+      statusText.innerText = `Error: ${err.type}`;
+      statusText.style.color = "var(--accent)";
+    });
+
+    // 2. Handle incoming connections (when a friend enters YOUR ID)
+    peer.on('connection', (connection) => {
+      conn = connection;
+      setupChat();
+    });
+  }
+
+  // 3. Initiate an outgoing connection (when YOU enter a friend's ID)
+  btnConnect.addEventListener('click', () => {
+    const friendId = connectInput.value.trim().toUpperCase();
+    if (!friendId) return;
+    
+    statusText.innerText = "Connecting...";
+    conn = peer.connect(friendId);
+    
+    conn.on('open', () => {
+      setupChat();
+    });
+  });
+
+  // 4. Setup the chat UI once connected
+  function setupChat() {
+    setupPanel.classList.add('hidden');
+    chatPanel.classList.remove('hidden');
+
+    // Listen for incoming messages
+    conn.on('data', (data) => {
+      renderMessage('Friend', data, false);
+    });
+
+    conn.on('close', () => {
+      alert("Connection lost. Returning to setup.");
+      location.reload();
+    });
+  }
+
+  // 5. Handle sending messages
+  chatForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = msgInput.value.trim();
+    if (!text || !conn) return;
+
+    // Send through direct P2P connection
+    conn.send(text);
+    renderMessage('You', text, true);
+    msgInput.value = "";
+  });
+
+  // 6. Render messages to the screen
+  function renderMessage(user, text, isSelf) {
+    const msgDiv = document.createElement('div');
+    msgDiv.className = `message ${isSelf ? 'self' : 'peer'}`;
+    
+    msgDiv.innerHTML = `
+      <div class="message-header">${user}</div>
+      <div class="message-text">${escapeHTML(text)}</div>
+    `;
+    
+    chatBox.appendChild(msgDiv);
+    chatBox.scrollTop = chatBox.scrollHeight;
+  }
+
+  // Basic HTML sanitizer
+  function escapeHTML(str) {
+    return str.replace(/[&<>'"]/g, 
+      tag => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[tag] || tag)
+    );
+  }
+
+  // Start the app
+  initPeer();
+</script>
+</body>
+</html>
